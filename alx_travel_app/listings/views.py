@@ -15,6 +15,7 @@ from .serializers import (
 )
 from .services.chapa_service import ChapaService
 from .services.email_service import EmailService
+from .tasks import send_booking_confirmation_email, send_booking_status_update_email, send_host_notification_email
 
 
 class ListingViewSet(viewsets.ModelViewSet):
@@ -141,8 +142,24 @@ class BookingViewSet(viewsets.ModelViewSet):
         )
     
     def perform_create(self, serializer):
-        """Set the guest to the current user when creating a booking"""
-        serializer.save(guest=self.request.user)
+        """Set the guest to the current user when creating a booking and trigger email notifications"""
+        booking = serializer.save(guest=self.request.user)
+        
+        # Trigger background tasks for email notifications
+        try:
+            # Send confirmation email to guest
+            send_booking_confirmation_email.delay(booking.id)
+            
+            # Send notification email to host
+            send_host_notification_email.delay(booking.id)
+            
+        except Exception as e:
+            # Log the error but don't fail the booking creation
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to trigger email tasks for booking {booking.id}: {str(e)}")
+        
+        return booking
     
     @swagger_auto_schema(
         method='post',
@@ -167,8 +184,17 @@ class BookingViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+        old_status = booking.status
         booking.status = 'confirmed'
         booking.save()
+        
+        # Trigger status update email
+        try:
+            send_booking_status_update_email.delay(booking.id, old_status, booking.status)
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to trigger status update email for booking {booking.id}: {str(e)}")
         
         serializer = self.get_serializer(booking)
         return Response(serializer.data)
@@ -196,8 +222,17 @@ class BookingViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
+        old_status = booking.status
         booking.status = 'cancelled'
         booking.save()
+        
+        # Trigger status update email
+        try:
+            send_booking_status_update_email.delay(booking.id, old_status, booking.status)
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to trigger status update email for booking {booking.id}: {str(e)}")
         
         serializer = self.get_serializer(booking)
         return Response(serializer.data)

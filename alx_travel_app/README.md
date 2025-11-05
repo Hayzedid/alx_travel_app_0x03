@@ -1,6 +1,6 @@
-# ALX Travel App v0x02 - Chapa Payment Integration
+# ALX Travel App v0x03 - Background Task Management with Celery
 
-A comprehensive travel booking application with integrated Chapa payment processing, built with Django REST Framework.
+A comprehensive travel booking application with integrated Chapa payment processing and background task management using Celery and RabbitMQ, built with Django REST Framework.
 
 ## 🚀 Features
 
@@ -18,18 +18,27 @@ A comprehensive travel booking application with integrated Chapa payment process
 - **Payment History**: Complete payment tracking and history for users
 - **Error Handling**: Comprehensive error handling and retry mechanisms
 
+### 🆕 Background Task Management (v0x03)
+- **Celery Integration**: Asynchronous task processing with Celery
+- **RabbitMQ Message Broker**: Reliable message queuing with RabbitMQ
+- **Email Notifications**: Background email sending for booking confirmations
+- **Task Monitoring**: Task result storage and monitoring capabilities
+- **Retry Logic**: Automatic retry mechanisms for failed tasks
+- **Scalable Architecture**: Distributed task processing for high availability
+
 ## 📋 Prerequisites
 
 - Python 3.8+
 - Django 4.2+
 - Chapa API Account (https://developer.chapa.co/)
-- Redis (for background tasks)
+- RabbitMQ (message broker for Celery)
+- Redis (optional, for caching and task results)
 
 ## 🛠️ Installation & Setup
 
 ### 1. Clone and Setup Project
 ```bash
-cd alx_travel_app_0x02
+cd alx_travel_app_0x03
 pip install -r requirements.txt
 ```
 
@@ -47,30 +56,83 @@ CHAPA_SECRET_KEY=your-chapa-secret-key-here
 CHAPA_PUBLIC_KEY=your-chapa-public-key-here
 
 # Email Configuration (for notifications)
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp.gmail.com
+EMAIL_PORT=587
+EMAIL_USE_TLS=True
 EMAIL_HOST_USER=your-email@gmail.com
 EMAIL_HOST_PASSWORD=your-email-password
+DEFAULT_FROM_EMAIL=noreply@alx-travel-app.com
+
+# Celery Configuration
+CELERY_BROKER_URL=amqp://guest:guest@localhost:5672//
+CELERY_RESULT_BACKEND=django-db
 ```
 
-### 3. Database Setup
+### 3. Install and Setup RabbitMQ
+RabbitMQ is required as the message broker for Celery.
+
+#### On Windows:
+```bash
+# Download and install RabbitMQ from https://www.rabbitmq.com/install-windows.html
+# Or using Chocolatey:
+choco install rabbitmq
+
+# Start RabbitMQ service
+rabbitmq-service start
+```
+
+#### On macOS:
+```bash
+# Using Homebrew
+brew install rabbitmq
+
+# Start RabbitMQ
+brew services start rabbitmq
+```
+
+#### On Ubuntu/Debian:
+```bash
+sudo apt-get update
+sudo apt-get install rabbitmq-server
+
+# Start RabbitMQ
+sudo systemctl start rabbitmq-server
+sudo systemctl enable rabbitmq-server
+```
+
+### 4. Database Setup
 ```bash
 python manage.py makemigrations
 python manage.py migrate
 python manage.py createsuperuser
 ```
 
-### 4. Start Development Server
+### 5. Start Development Server
 ```bash
 python manage.py runserver
 ```
 
-### 5. Start Background Tasks (Optional)
-For email notifications:
-```bash
-# Start Redis server
-redis-server
+### 6. Start Background Task Processing
+For email notifications and background tasks:
 
-# Start Celery worker
+#### Terminal 1 - Start Celery Worker
+```bash
 celery -A alx_travel_app worker --loglevel=info
+```
+
+#### Terminal 2 - Start Celery Beat (Optional - for periodic tasks)
+```bash
+celery -A alx_travel_app beat --loglevel=info
+```
+
+#### Terminal 3 - Monitor Tasks (Optional)
+```bash
+# Web-based monitoring with Flower
+pip install flower
+celery -A alx_travel_app flower
+
+# Access monitoring at http://localhost:5555
 ```
 
 ## 🔧 Chapa API Setup
@@ -186,16 +248,53 @@ POST /api/payments/webhook/ (called by Chapa)
 - Booking status changed to 'confirmed'
 - Confirmation email sent to customer
 
-## 🧪 Testing Payment Integration
+## 🧪 Testing
 
-### Sandbox Testing
+### Testing Celery Background Tasks
+
+#### 1. Test Email Tasks
+```bash
+# Run the test script
+python manage.py shell < test_celery_tasks.py
+```
+
+#### 2. Manual Task Testing
+```python
+# In Django shell
+python manage.py shell
+
+# Test booking confirmation email
+from listings.tasks import send_booking_confirmation_email
+result = send_booking_confirmation_email.delay(booking_id=1)
+print(f"Task ID: {result.id}")
+
+# Check task status
+from celery.result import AsyncResult
+task_result = AsyncResult(result.id)
+print(f"Status: {task_result.status}")
+print(f"Result: {task_result.result}")
+```
+
+#### 3. Monitor Task Execution
+```bash
+# Check Celery worker logs
+celery -A alx_travel_app worker --loglevel=debug
+
+# Monitor with Flower
+celery -A alx_travel_app flower
+# Visit http://localhost:5555 to see task dashboard
+```
+
+### Testing Payment Integration
+
+#### Sandbox Testing
 Chapa provides a sandbox environment for testing:
 
 1. Use sandbox API keys in development
 2. Test with sandbox payment methods
 3. Verify webhook functionality
 
-### Test Payment Flow
+#### Test Payment Flow
 ```python
 # Example test payment data
 {
@@ -208,6 +307,53 @@ Chapa provides a sandbox environment for testing:
     }
 }
 ```
+
+#### Test Email Notifications
+When testing, emails will be sent based on your EMAIL_BACKEND setting:
+- **Console Backend**: Emails printed to console (development)
+- **SMTP Backend**: Real emails sent via configured SMTP server
+- **File Backend**: Emails saved to files
+
+## 📧 Background Tasks & Email System
+
+### Available Celery Tasks
+
+#### 1. Booking Confirmation Email
+```python
+# Task: send_booking_confirmation_email
+# Triggered: When a booking is created
+# Recipients: Guest who made the booking
+# Content: Booking details, check-in/out dates, total price
+```
+
+#### 2. Host Notification Email
+```python
+# Task: send_host_notification_email  
+# Triggered: When a booking is created
+# Recipients: Host of the booked listing
+# Content: New booking notification with guest details
+```
+
+#### 3. Booking Status Update Email
+```python
+# Task: send_booking_status_update_email
+# Triggered: When booking status changes (confirmed/cancelled)
+# Recipients: Guest who made the booking
+# Content: Status change notification
+```
+
+### Task Features
+- **Retry Logic**: Automatic retry with exponential backoff
+- **Error Handling**: Comprehensive error logging and handling
+- **Result Storage**: Task results stored in Django database
+- **Monitoring**: Full task monitoring and status tracking
+
+### Email Templates
+All emails include:
+- **HTML Format**: Rich HTML emails with styling
+- **Plain Text Fallback**: Text version for compatibility
+- **Booking Details**: Complete booking information
+- **Branding**: Consistent ALX Travel App branding
 
 ## 📊 Payment Model Structure
 
@@ -281,11 +427,14 @@ DEFAULT_FROM_EMAIL = 'noreply@alx-travel-app.com'
 ### Production Checklist
 - [ ] Set `DEBUG=False`
 - [ ] Configure production database
-- [ ] Set up Redis for Celery
-- [ ] Configure email backend
-- [ ] Set up Chapa webhook URL
-- [ ] Configure logging
-- [ ] Set up monitoring
+- [ ] Set up RabbitMQ message broker
+- [ ] Configure Celery workers and beat scheduler
+- [ ] Set up email backend (SMTP)
+- [ ] Configure Chapa webhook URL
+- [ ] Set up logging and monitoring
+- [ ] Configure task result backend
+- [ ] Set up Flower for task monitoring
+- [ ] Configure supervisor/systemd for process management
 
 ### Environment Variables
 ```env
@@ -294,7 +443,42 @@ SECRET_KEY=production-secret-key
 DATABASE_URL=postgresql://...
 CHAPA_SECRET_KEY=live-chapa-secret-key
 EMAIL_HOST_USER=production-email
-REDIS_URL=redis://production-redis
+EMAIL_HOST_PASSWORD=production-email-password
+CELERY_BROKER_URL=amqp://user:password@rabbitmq-server:5672//
+CELERY_RESULT_BACKEND=django-db
+```
+
+### Production Celery Setup
+```bash
+# Install supervisor for process management
+sudo apt-get install supervisor
+
+# Create Celery worker configuration
+sudo nano /etc/supervisor/conf.d/celery.conf
+
+# Example supervisor configuration:
+[program:celery]
+command=/path/to/venv/bin/celery -A alx_travel_app worker --loglevel=info
+directory=/path/to/project
+user=www-data
+numprocs=1
+stdout_logfile=/var/log/celery/worker.log
+stderr_logfile=/var/log/celery/worker.log
+autostart=true
+autorestart=true
+startsecs=10
+
+# Start Celery beat for periodic tasks
+[program:celerybeat]
+command=/path/to/venv/bin/celery -A alx_travel_app beat --loglevel=info
+directory=/path/to/project
+user=www-data
+numprocs=1
+stdout_logfile=/var/log/celery/beat.log
+stderr_logfile=/var/log/celery/beat.log
+autostart=true
+autorestart=true
+startsecs=10
 ```
 
 ## 📚 API Documentation
@@ -331,4 +515,26 @@ This project is licensed under the MIT License.
 
 ---
 
-**Status**: ✅ Complete Chapa Payment Integration Ready for Production
+**Status**: ✅ Complete Background Task Management with Celery and Email Notifications Ready for Production
+
+## 🎯 What's New in v0x03
+
+### Background Task Processing
+- **Celery Integration**: Full Celery setup with RabbitMQ message broker
+- **Asynchronous Email Notifications**: Non-blocking email sending for better performance
+- **Task Monitoring**: Complete task tracking and result storage
+- **Retry Mechanisms**: Automatic retry with exponential backoff for failed tasks
+- **Scalable Architecture**: Distributed task processing for high availability
+
+### Email Notification System
+- **Booking Confirmations**: Automatic emails when bookings are created
+- **Host Notifications**: Instant notifications to hosts about new bookings
+- **Status Updates**: Email notifications for booking status changes
+- **Rich HTML Templates**: Professional email templates with booking details
+- **Error Handling**: Robust error handling and logging for email failures
+
+### Production Ready Features
+- **Task Result Storage**: Django database backend for task results
+- **Process Management**: Supervisor configuration for production deployment
+- **Monitoring Tools**: Flower integration for web-based task monitoring
+- **Comprehensive Logging**: Detailed logging for debugging and monitoring

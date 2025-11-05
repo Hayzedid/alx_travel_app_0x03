@@ -17,6 +17,8 @@ requests>=2.31.0
 # Background task processing
 celery>=5.3.0
 redis>=4.5.0
+kombu>=5.3.0  # For RabbitMQ support
+django-celery-results>=2.5.0  # For storing task results in Django DB
 
 # Email and notifications
 django-extensions>=3.2.0
